@@ -1,0 +1,2045 @@
+<!doctype html>
+<html lang="pt-br">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>KOF - King of Fighters Tribute</title>
+        <style>
+            /* ============================================================
+     RESET & LAYOUT"
+     ============================================================ */
+            * {
+                margin: 0;
+                padding: 0;
+                box-sizing: border-box;
+            }
+            body {
+                background: #0a0a0a;
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                height: 100vh;
+                overflow: hidden;
+                font-family: 'Segoe UI', 'Arial', sans-serif;
+            }
+            #gameWrapper {
+                position: relative;
+                border: 3px solid #333;
+                box-shadow:
+                    0 0 40px rgba(255, 80, 0, 0.3),
+                    0 0 80px rgba(0, 0, 0, 0.8);
+            }
+            canvas {
+                display: block;
+                image-rendering: pixelated;
+            }
+            /* ============================================================
+     MENU OVERLAY
+     ============================================================ */
+            #menuOverlay {
+                position: absolute;
+                top: 0;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                background: rgba(0, 0, 0, 0.92);
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+                align-items: center;
+                z-index: 10;
+                color: #fff;
+            }
+            #menuOverlay h1 {
+                font-size: 52px;
+                color: #ff4400;
+                text-shadow:
+                    0 0 20px #ff4400,
+                    0 0 40px #ff4400;
+                margin-bottom: 10px;
+                letter-spacing: 6px;
+            }
+            #menuOverlay h2 {
+                font-size: 16px;
+                color: #aaa;
+                margin-bottom: 50px;
+                letter-spacing: 3px;
+            }
+            .menuBtn {
+                background: transparent;
+                border: 2px solid #ff4400;
+                color: #ff4400;
+                font-size: 20px;
+                padding: 12px 50px;
+                margin: 8px;
+                cursor: pointer;
+                letter-spacing: 3px;
+                transition: all 0.2s;
+                font-family: inherit;
+            }
+            .menuBtn:hover {
+                background: #ff4400;
+                color: #000;
+                box-shadow: 0 0 20px #ff4400;
+            }
+            #controlsInfo {
+                margin-top: 40px;
+                text-align: center;
+                font-size: 12px;
+                color: #666;
+                line-height: 1.8;
+            }
+            #controlsInfo span {
+                color: #ff8844;
+            }
+            .hidden {
+                display: none !important;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="gameWrapper">
+            <canvas id="gameCanvas"></canvas>
+            <!-- ========== MENU ========== -->
+            <div id="menuOverlay">
+                <h1>K.O.F.</h1>
+                <h2>KING OF FIGHTERS TRIBUTE</h2>
+                <button class="menuBtn" id="btnPvP">PVP — 2 JOGADORES</button>
+                <button class="menuBtn" id="btnPvAI">VS CPU</button>
+                <div id="controlsInfo">
+                    <strong>Player 1:</strong>
+                    <span>A/D</span>
+                    mover &middot;
+                    <span>W</span>
+                    pular &middot;
+                    <span>S</span>
+                    agachar &middot;
+                    <span>J</span>
+                    soco &middot;
+                    <span>K</span>
+                    chute &middot;
+                    <span>L</span>
+                    especial
+                    <br />
+                    <strong>Player 2:</strong>
+                    <span>Setas</span>
+                    mover &middot;
+                    <span>&uarr;</span>
+                    pular &middot;
+                    <span>&darr;</span>
+                    agachar &middot;
+                    <span>Num1</span>
+                    soco &middot;
+                    <span>Num2</span>
+                    chute &middot;
+                    <span>Num3</span>
+                    especial
+                </div>
+            </div>
+        </div>
+
+        <script>
+            /* ==============================================================
+   KOF TRIBUTE — ENGINE DE JOGO DE LUTA 2D
+   ==============================================================
+   Arquitetura:
+     1. CONFIG & CONSTANTES
+     2. CLASSES UTILITÁRIAS (Vec2, Rect, etc.)
+     3. INPUT MANAGER
+     4. PHYSICS ENGINE
+     5. COLLISION SYSTEM (Hitbox / Hurtbox)
+     6. COMBAT SYSTEM
+     7. FIGHTER CLASS
+     8. AI CONTROLLER
+     9. HUD / RENDERER
+    10. GAME STATE MACHINE
+    11. MAIN LOOP
+   ============================================================== */
+
+            // =============================================================
+            // 1. CONFIG & CONSTANTES
+            // =============================================================
+            const CFG = Object.freeze({
+                CANVAS_W: 960,
+                CANVAS_H: 540,
+                GROUND_Y: 460, // linha do chão
+                GRAVITY: 0.55,
+                JUMP_FORCE: -12.5,
+                MOVE_SPEED: 4.5,
+                ROUND_TIME: 60, // segundos
+                MAX_ROUNDS: 3, // melhor de 3
+                HIT_STUN: 18, // frames de hit stun
+                BLOCK_STUN: 12,
+                KNOCKBACK_LIGHT: 5,
+                KNOCKBACK_HEAVY: 9,
+                KNOCKBACK_SPECIAL: 14,
+                INVINCIBILITY_FRAMES: 20,
+                COMBO_WINDOW: 25, // frames para encadear combo
+                FPS_TARGET: 60,
+                ARENA_LEFT: 40,
+                ARENA_RIGHT: 920,
+                // Cores dos jogadores
+                P1_PRIMARY: '#2266ff',
+                P1_SECONDARY: '#1144cc',
+                P1_SKIN: '#f4c98a',
+                P2_PRIMARY: '#cc2222',
+                P2_SECONDARY: '#881111',
+                P2_SKIN: '#e0b07a',
+            });
+
+            // =============================================================
+            // 2. CLASSES UTILITÁRIAS
+            // =============================================================
+            class Vec2 {
+                constructor(x = 0, y = 0) {
+                    this.x = x;
+                    this.y = y;
+                }
+                add(v) {
+                    return new Vec2(this.x + v.x, this.y + v.y);
+                }
+                scale(s) {
+                    return new Vec2(this.x * s, this.y * s);
+                }
+                distTo(v) {
+                    return Math.hypot(this.x - v.x, this.y - v.y);
+                }
+                copy() {
+                    return new Vec2(this.x, this.y);
+                }
+            }
+
+            class Rect {
+                constructor(x, y, w, h) {
+                    this.x = x;
+                    this.y = y;
+                    this.w = w;
+                    this.h = h;
+                }
+                /** Teste AABB */
+                static intersects(a, b) {
+                    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+                }
+            }
+
+            /** Utilidade: clamp */
+            function clamp(v, min, max) {
+                return v < min ? min : v > max ? max : v;
+            }
+
+            /** Utilidade: lerp */
+            function lerp(a, b, t) {
+                return a + (b - a) * t;
+            }
+
+            // =============================================================
+            // 3. INPUT MANAGER
+            // =============================================================
+            const InputManager = (() => {
+                const _keys = {};
+                const _justPressed = {};
+                const _prevKeys = {};
+
+                function init() {
+                    window.addEventListener('keydown', (e) => {
+                        e.preventDefault();
+                        _keys[e.code] = true;
+                    });
+                    window.addEventListener('keyup', (e) => {
+                        e.preventDefault();
+                        _keys[e.code] = false;
+                    });
+                }
+
+                /** Chamar no início de cada frame */
+                function update() {
+                    for (const k in _keys) {
+                        _justPressed[k] = _keys[k] && !_prevKeys[k];
+                        _prevKeys[k] = _keys[k];
+                    }
+                }
+
+                function isDown(code) {
+                    return !!_keys[code];
+                }
+                function isJustPressed(code) {
+                    return !!_justPressed[code];
+                }
+
+                return { init, update, isDown, isJustPressed };
+            })();
+
+            // =============================================================
+            // 4. PHYSICS ENGINE
+            // =============================================================
+            const Physics = {
+                /** Aplica gravidade e atualiza posição */
+                applyGravity(fighter) {
+                    if (!fighter.grounded) {
+                        fighter.vel.y += CFG.GRAVITY;
+                    }
+                },
+
+                /** Atualiza posição com velocidade */
+                integrate(fighter) {
+                    fighter.pos.x += fighter.vel.x;
+                    fighter.pos.y += fighter.vel.y;
+                },
+
+                /** Colisão com chão */
+                resolveGround(fighter) {
+                    if (fighter.pos.y >= CFG.GROUND_Y) {
+                        fighter.pos.y = CFG.GROUND_Y;
+                        fighter.vel.y = 0;
+                        fighter.grounded = true;
+                    } else {
+                        fighter.grounded = false;
+                    }
+                },
+
+                /** Limites da arena */
+                resolveArenaBounds(fighter) {
+                    const halfW = fighter.bodyW / 2;
+                    fighter.pos.x = clamp(
+                        fighter.pos.x,
+                        CFG.ARENA_LEFT + halfW,
+                        CFG.ARENA_RIGHT - halfW,
+                    );
+                },
+
+                /** Push entre lutadores (não se sobrepor) */
+                resolveFighterPush(a, b) {
+                    const halfA = a.bodyW / 2;
+                    const halfB = b.bodyW / 2;
+                    const overlap = halfA + halfB - Math.abs(a.pos.x - b.pos.x);
+                    if (overlap > 0) {
+                        const push = overlap / 2 + 0.5;
+                        if (a.pos.x < b.pos.x) {
+                            a.pos.x -= push;
+                            b.pos.x += push;
+                        } else {
+                            a.pos.x += push;
+                            b.pos.x -= push;
+                        }
+                    }
+                },
+            };
+
+            // =============================================================
+            // 5. COLLISION SYSTEM (Hitbox/Hurtbox)
+            // =============================================================
+            const CollisionSystem = {
+                /**
+                 * Retorna a hitbox MUNDIAL de um ataque ativo.
+                 * @param {Fighter} fighter
+                 * @returns {Rect|null}
+                 */
+                getActiveHitbox(fighter) {
+                    if (!fighter.attackActive) return null;
+                    const atk = fighter.currentAttack;
+                    if (!atk) return null;
+
+                    const dir = fighter.facing; // 1 ou -1
+                    const ox = atk.hitbox.ox * dir;
+                    const x = fighter.pos.x + ox - (dir === 1 ? 0 : atk.hitbox.w);
+                    const y = fighter.pos.y - fighter.bodyH + atk.hitbox.oy;
+                    return new Rect(x, y, atk.hitbox.w, atk.hitbox.h);
+                },
+
+                /**
+                 * Retorna a hurtbox MUNDIAL do lutador.
+                 * @param {Fighter} fighter
+                 * @returns {Rect}
+                 */
+                getHurtbox(fighter) {
+                    const hw = fighter.crouching ? fighter.bodyW : fighter.bodyW;
+                    const hh = fighter.crouching ? fighter.bodyH * 0.6 : fighter.bodyH;
+                    const x = fighter.pos.x - hw / 2;
+                    const y = fighter.pos.y - hh;
+                    return new Rect(x, y, hw, hh);
+                },
+
+                /**
+                 * Checa se hitbox do atacante colide com hurtbox do defensor.
+                 */
+                checkHit(attacker, defender) {
+                    const hitbox = this.getActiveHitbox(attacker);
+                    if (!hitbox) return false;
+                    const hurtbox = this.getHurtbox(defender);
+                    return Rect.intersects(hitbox, hurtbox);
+                },
+            };
+
+            // =============================================================
+            // 6. COMBAT SYSTEM
+            // =============================================================
+
+            /** Definições de ataques */
+            const ATTACK_DEFS = {
+                punch: {
+                    name: 'Soco',
+                    damage: 8,
+                    startup: 4,
+                    active: 6,
+                    recovery: 10,
+                    hitstun: 14,
+                    knockback: CFG.KNOCKBACK_LIGHT,
+                    knockbackY: -2,
+                    type: 'light',
+                    hitbox: { ox: 30, oy: 20, w: 55, h: 24 },
+                },
+                kick: {
+                    name: 'Chute',
+                    damage: 12,
+                    startup: 6,
+                    active: 7,
+                    recovery: 14,
+                    hitstun: 18,
+                    knockback: CFG.KNOCKBACK_HEAVY,
+                    knockbackY: -3,
+                    type: 'heavy',
+                    hitbox: { ox: 25, oy: 35, w: 65, h: 28 },
+                },
+                special: {
+                    name: 'Especial',
+                    damage: 22,
+                    startup: 12,
+                    active: 10,
+                    recovery: 22,
+                    hitstun: 26,
+                    knockback: CFG.KNOCKBACK_SPECIAL,
+                    knockbackY: -6,
+                    type: 'special',
+                    hitbox: { ox: 20, oy: 10, w: 90, h: 50 },
+                },
+                // Ataques aéreos
+                airPunch: {
+                    name: 'Soco Aéreo',
+                    damage: 7,
+                    startup: 3,
+                    active: 6,
+                    recovery: 8,
+                    hitstun: 12,
+                    knockback: 4,
+                    knockbackY: -1,
+                    type: 'light',
+                    hitbox: { ox: 28, oy: 30, w: 50, h: 22 },
+                },
+                airKick: {
+                    name: 'Chute Aéreo',
+                    damage: 10,
+                    startup: 5,
+                    active: 7,
+                    recovery: 10,
+                    hitstun: 16,
+                    knockback: 6,
+                    knockbackY: 2,
+                    type: 'heavy',
+                    hitbox: { ox: 20, oy: 20, w: 60, h: 30 },
+                },
+                // Agachado
+                crouchPunch: {
+                    name: 'Soco Baixo',
+                    damage: 6,
+                    startup: 3,
+                    active: 5,
+                    recovery: 8,
+                    hitstun: 12,
+                    knockback: 3,
+                    knockbackY: -1,
+                    type: 'light',
+                    hitbox: { ox: 28, oy: 50, w: 50, h: 20 },
+                },
+                crouchKick: {
+                    name: 'Rasteira',
+                    damage: 10,
+                    startup: 6,
+                    active: 6,
+                    recovery: 16,
+                    hitstun: 22,
+                    knockback: 4,
+                    knockbackY: -1,
+                    type: 'heavy',
+                    hitbox: { ox: 15, oy: 60, w: 75, h: 18 },
+                },
+            };
+
+            const CombatSystem = {
+                /**
+                 * Processa dano de atacante → defensor.
+                 */
+                applyHit(attacker, defender, attack) {
+                    if (defender.invincibleTimer > 0) return false;
+                    if (defender.hitConsumed && defender.hitConsumed === attacker.attackId)
+                        return false;
+
+                    // Marca que este golpe já conectou neste ataque
+                    defender.hitConsumed = attacker.attackId;
+
+                    // Dano
+                    const dmg = attack.damage;
+                    defender.hp = Math.max(0, defender.hp - dmg);
+
+                    // Knockback
+                    const dir = attacker.facing;
+                    defender.vel.x = attack.knockback * dir;
+                    defender.vel.y = attack.knockbackY;
+
+                    // Hit stun
+                    defender.hitStunTimer = attack.hitstun;
+                    defender.state = 'hitstun';
+                    defender.invincibleTimer = CFG.INVINCIBILITY_FRAMES;
+
+                    // Combo tracking do atacante
+                    if (attacker.comboTimer > 0) {
+                        attacker.comboCount++;
+                    } else {
+                        attacker.comboCount = 1;
+                    }
+                    attacker.comboTimer = CFG.COMBO_WINDOW;
+
+                    // Efeito visual de hit
+                    attacker.hitConfirm = true;
+                    attacker.hitConfirmTimer = 8;
+
+                    // Screen shake
+                    Game.screenShake =
+                        attack.type === 'special' ? 10 : attack.type === 'heavy' ? 6 : 3;
+
+                    // Hit spark
+                    const hb = CollisionSystem.getActiveHitbox(attacker);
+                    if (hb) {
+                        EffectsManager.spawnHitSpark(hb.x + hb.w / 2, hb.y + hb.h / 2, attack.type);
+                    }
+
+                    return true;
+                },
+            };
+
+            // =============================================================
+            // EFEITOS VISUAIS
+            // =============================================================
+            const EffectsManager = {
+                particles: [],
+                hitSparks: [],
+
+                spawnHitSpark(x, y, type) {
+                    const count = type === 'special' ? 16 : type === 'heavy' ? 10 : 6;
+                    const color = type === 'special' ? '#ffaa00' : '#ffffff';
+                    for (let i = 0; i < count; i++) {
+                        const angle = Math.random() * Math.PI * 2;
+                        const speed = 2 + Math.random() * 5;
+                        this.particles.push({
+                            x,
+                            y,
+                            vx: Math.cos(angle) * speed,
+                            vy: Math.sin(angle) * speed - 2,
+                            life: 10 + Math.random() * 10,
+                            maxLife: 20,
+                            size: 2 + Math.random() * 3,
+                            color: color,
+                        });
+                    }
+                    this.hitSparks.push({ x, y, timer: 6, size: type === 'special' ? 50 : 30 });
+                },
+
+                spawnKOEffect(x, y) {
+                    for (let i = 0; i < 40; i++) {
+                        const angle = Math.random() * Math.PI * 2;
+                        const speed = 3 + Math.random() * 8;
+                        this.particles.push({
+                            x,
+                            y,
+                            vx: Math.cos(angle) * speed,
+                            vy: Math.sin(angle) * speed - 3,
+                            life: 20 + Math.random() * 30,
+                            maxLife: 50,
+                            size: 3 + Math.random() * 5,
+                            color: Math.random() > 0.5 ? '#ff4400' : '#ffcc00',
+                        });
+                    }
+                },
+
+                update() {
+                    // Partículas
+                    for (let i = this.particles.length - 1; i >= 0; i--) {
+                        const p = this.particles[i];
+                        p.x += p.vx;
+                        p.y += p.vy;
+                        p.vy += 0.15;
+                        p.vx *= 0.96;
+                        p.life--;
+                        if (p.life <= 0) this.particles.splice(i, 1);
+                    }
+                    // Hit sparks
+                    for (let i = this.hitSparks.length - 1; i >= 0; i--) {
+                        this.hitSparks[i].timer--;
+                        if (this.hitSparks[i].timer <= 0) this.hitSparks.splice(i, 1);
+                    }
+                },
+
+                render(ctx) {
+                    // Partículas
+                    for (const p of this.particles) {
+                        const alpha = p.life / p.maxLife;
+                        ctx.globalAlpha = alpha;
+                        ctx.fillStyle = p.color;
+                        ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+                    }
+                    // Hit sparks (flash)
+                    for (const s of this.hitSparks) {
+                        const alpha = s.timer / 6;
+                        ctx.globalAlpha = alpha * 0.8;
+                        ctx.fillStyle = '#ffffff';
+                        ctx.beginPath();
+                        ctx.arc(s.x, s.y, s.size * alpha, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.globalAlpha = 1;
+                },
+
+                clear() {
+                    this.particles.length = 0;
+                    this.hitSparks.length = 0;
+                },
+            };
+
+            // =============================================================
+            // 7. FIGHTER CLASS
+            // =============================================================
+            let _attackIdCounter = 0;
+
+            class Fighter {
+                constructor(config) {
+                    this.name = config.name || 'Fighter';
+                    this.playerIndex = config.playerIndex; // 0 ou 1
+                    this.isAI = config.isAI || false;
+
+                    // Cores
+                    this.colorPrimary = config.colorPrimary || '#2266ff';
+                    this.colorSecondary = config.colorSecondary || '#1144cc';
+                    this.colorSkin = config.colorSkin || '#f4c98a';
+                    this.colorHair = config.colorHair || '#222';
+                    this.colorBelt = config.colorBelt || '#333';
+
+                    // Dimensões do corpo
+                    this.bodyW = config.bodyW || 48;
+                    this.bodyH = config.bodyH || 100;
+
+                    // Posição (pés)
+                    this.pos = new Vec2(config.startX || 300, CFG.GROUND_Y);
+                    this.vel = new Vec2(0, 0);
+                    this.facing = config.facing || 1; // 1 = direita, -1 = esquerda
+
+                    // Estado
+                    this.state = 'idle'; // idle, walk, jump, crouch, attacking, hitstun, ko
+                    this.grounded = true;
+                    this.crouching = false;
+
+                    // Vida
+                    this.hp = 100;
+                    this.maxHp = 100;
+
+                    // Rounds ganhos
+                    this.wins = 0;
+
+                    // Ataque
+                    this.currentAttack = null;
+                    this.attackFrame = 0;
+                    this.attackActive = false;
+                    this.attackId = 0;
+                    this.hitConsumed = 0;
+
+                    // Timers
+                    this.hitStunTimer = 0;
+                    this.invincibleTimer = 0;
+                    this.comboTimer = 0;
+                    this.comboCount = 0;
+
+                    // Hit confirm visual
+                    this.hitConfirm = false;
+                    this.hitConfirmTimer = 0;
+
+                    // Animação simples
+                    this.animFrame = 0;
+                    this.animTimer = 0;
+                    this.idleBob = 0;
+
+                    // Projectiles
+                    this.projectiles = [];
+                }
+
+                reset(startX) {
+                    this.pos.x = startX;
+                    this.pos.y = CFG.GROUND_Y;
+                    this.vel.x = 0;
+                    this.vel.y = 0;
+                    this.hp = this.maxHp;
+                    this.state = 'idle';
+                    this.grounded = true;
+                    this.crouching = false;
+                    this.currentAttack = null;
+                    this.attackFrame = 0;
+                    this.attackActive = false;
+                    this.attackId = 0;
+                    this.hitConsumed = 0;
+                    this.hitStunTimer = 0;
+                    this.invincibleTimer = 0;
+                    this.comboTimer = 0;
+                    this.comboCount = 0;
+                    this.hitConfirm = false;
+                    this.hitConfirmTimer = 0;
+                    this.animFrame = 0;
+                    this.animTimer = 0;
+                    this.projectiles = [];
+                }
+
+                get isAttacking() {
+                    return this.state === 'attacking';
+                }
+
+                get canAct() {
+                    return (
+                        this.state !== 'attacking' &&
+                        this.state !== 'hitstun' &&
+                        this.state !== 'ko'
+                    );
+                }
+
+                /** Inicia um ataque */
+                startAttack(attackName) {
+                    if (!this.canAct) return;
+                    // Seleciona ataque (aéreo vs chão vs agachado)
+                    let atkKey = attackName;
+                    if (!this.grounded) {
+                        if (attackName === 'punch') atkKey = 'airPunch';
+                        else if (attackName === 'kick') atkKey = 'airKick';
+                        else atkKey = attackName; // special no ar = normal
+                    } else if (this.crouching) {
+                        if (attackName === 'punch') atkKey = 'crouchPunch';
+                        else if (attackName === 'kick') atkKey = 'crouchKick';
+                        else atkKey = attackName;
+                    }
+
+                    const atk = ATTACK_DEFS[atkKey];
+                    if (!atk) return;
+
+                    this.currentAttack = atk;
+                    this.attackFrame = 0;
+                    this.attackActive = false;
+                    this.state = 'attacking';
+                    this.attackId = ++_attackIdCounter;
+
+                    // Se especial no chão, criar projétil
+                    if (attackName === 'special' && this.grounded) {
+                        // Projétil será lançado no frame ativo
+                        this._pendingProjectile = true;
+                    }
+                }
+
+                /** Atualiza lógica de ataque frame-a-frame */
+                updateAttack() {
+                    if (this.state !== 'attacking' || !this.currentAttack) return;
+
+                    const atk = this.currentAttack;
+                    this.attackFrame++;
+
+                    // Fases: startup → active → recovery
+                    if (this.attackFrame <= atk.startup) {
+                        this.attackActive = false;
+                    } else if (this.attackFrame <= atk.startup + atk.active) {
+                        this.attackActive = true;
+                        // Lançar projétil no primeiro frame ativo
+                        if (this._pendingProjectile && this.attackFrame === atk.startup + 1) {
+                            this._pendingProjectile = false;
+                            this.projectiles.push({
+                                x: this.pos.x + this.facing * 50,
+                                y: this.pos.y - this.bodyH * 0.5,
+                                vx: this.facing * 8,
+                                w: 30,
+                                h: 20,
+                                damage: 15,
+                                life: 80,
+                                owner: this.playerIndex,
+                            });
+                        }
+                    } else if (this.attackFrame <= atk.startup + atk.active + atk.recovery) {
+                        this.attackActive = false;
+                    } else {
+                        // Ataque terminou
+                        this.currentAttack = null;
+                        this.attackFrame = 0;
+                        this.attackActive = false;
+                        this.state = this.grounded ? 'idle' : 'jump';
+                        this._pendingProjectile = false;
+                    }
+                }
+
+                /** Atualiza timers */
+                updateTimers() {
+                    if (this.hitStunTimer > 0) {
+                        this.hitStunTimer--;
+                        if (this.hitStunTimer <= 0 && this.state === 'hitstun') {
+                            this.state = this.grounded ? 'idle' : 'jump';
+                            this.vel.x = 0;
+                        }
+                    }
+                    if (this.invincibleTimer > 0) this.invincibleTimer--;
+                    if (this.comboTimer > 0) {
+                        this.comboTimer--;
+                        if (this.comboTimer <= 0) this.comboCount = 0;
+                    }
+                    if (this.hitConfirmTimer > 0) {
+                        this.hitConfirmTimer--;
+                        if (this.hitConfirmTimer <= 0) this.hitConfirm = false;
+                    }
+                }
+
+                /** Atualiza projéteis */
+                updateProjectiles() {
+                    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+                        const p = this.projectiles[i];
+                        p.x += p.vx;
+                        p.life--;
+                        if (p.life <= 0 || p.x < 0 || p.x > CFG.CANVAS_W) {
+                            this.projectiles.splice(i, 1);
+                        }
+                    }
+                }
+
+                /** Animação idle (respiração) */
+                updateAnimation() {
+                    this.animTimer++;
+                    if (this.animTimer >= 8) {
+                        this.animTimer = 0;
+                        this.animFrame = (this.animFrame + 1) % 4;
+                    }
+                    this.idleBob = Math.sin(this.animTimer * 0.15 + this.animFrame) * 2;
+                }
+            }
+
+            // =============================================================
+            // 8. AI CONTROLLER
+            // =============================================================
+            class AIController {
+                constructor(fighter, opponent) {
+                    this.fighter = fighter;
+                    this.opponent = opponent;
+                    this.actionTimer = 0;
+                    this.currentAction = 'idle';
+                    this.difficulty = 0.6; // 0-1
+                    this.reactionDelay = 12; // frames
+                    this.reactionTimer = 0;
+                }
+
+                update() {
+                    const f = this.fighter;
+                    const o = this.opponent;
+                    if (f.state === 'ko' || f.state === 'hitstun') return;
+
+                    this.actionTimer--;
+                    this.reactionTimer--;
+
+                    const dist = Math.abs(f.pos.x - o.pos.x);
+                    const facingOpponent =
+                        (o.pos.x > f.pos.x && f.facing === 1) ||
+                        (o.pos.x < f.pos.x && f.facing === -1);
+
+                    // Decisão de ação
+                    if (this.actionTimer <= 0) {
+                        this.reactionTimer = this.reactionDelay;
+
+                        if (dist > 200) {
+                            // Longe: aproximar
+                            this.currentAction = 'approach';
+                            this.actionTimer = (20 + Math.random() * 20) | 0;
+                        } else if (dist > 100) {
+                            // Médio: variado
+                            const r = Math.random();
+                            if (r < 0.3 * this.difficulty) {
+                                this.currentAction = 'attack_special';
+                                this.actionTimer = 30;
+                            } else if (r < 0.5) {
+                                this.currentAction = 'approach';
+                                this.actionTimer = 15;
+                            } else if (r < 0.7) {
+                                this.currentAction = 'jump_attack';
+                                this.actionTimer = 40;
+                            } else {
+                                this.currentAction = 'idle';
+                                this.actionTimer = (10 + Math.random() * 10) | 0;
+                            }
+                        } else {
+                            // Perto: atacar
+                            const r = Math.random();
+                            if (r < 0.35 * this.difficulty) {
+                                this.currentAction = 'attack_punch';
+                                this.actionTimer = 20;
+                            } else if (r < 0.6 * this.difficulty) {
+                                this.currentAction = 'attack_kick';
+                                this.actionTimer = 25;
+                            } else if (r < 0.75 * this.difficulty) {
+                                this.currentAction = 'attack_special';
+                                this.actionTimer = 35;
+                            } else if (r < 0.85) {
+                                this.currentAction = 'retreat';
+                                this.actionTimer = 20;
+                            } else {
+                                this.currentAction = 'crouch';
+                                this.actionTimer = 15;
+                            }
+                        }
+
+                        // Reação a ataque inimigo
+                        if (o.isAttacking && dist < 120 && Math.random() < this.difficulty * 0.4) {
+                            this.currentAction = 'retreat';
+                            this.actionTimer = 15;
+                        }
+                    }
+
+                    // Executar ação
+                    if (this.reactionTimer > 0) return;
+
+                    f.vel.x = 0;
+                    f.crouching = false;
+
+                    switch (this.currentAction) {
+                        case 'approach':
+                            f.vel.x = (o.pos.x > f.pos.x ? 1 : -1) * CFG.MOVE_SPEED;
+                            f.state = f.canAct ? 'walk' : f.state;
+                            break;
+
+                        case 'retreat':
+                            f.vel.x = (o.pos.x > f.pos.x ? -1 : 1) * CFG.MOVE_SPEED * 0.7;
+                            f.state = f.canAct ? 'walk' : f.state;
+                            break;
+
+                        case 'attack_punch':
+                            if (f.canAct) {
+                                f.startAttack('punch');
+                                this.actionTimer = 0;
+                            }
+                            break;
+
+                        case 'attack_kick':
+                            if (f.canAct) {
+                                f.startAttack('kick');
+                                this.actionTimer = 0;
+                            }
+                            break;
+
+                        case 'attack_special':
+                            if (f.canAct) {
+                                f.startAttack('special');
+                                this.actionTimer = 0;
+                            }
+                            break;
+
+                        case 'jump_attack':
+                            if (f.grounded && f.canAct) {
+                                f.vel.y = CFG.JUMP_FORCE;
+                                f.vel.x = (o.pos.x > f.pos.x ? 1 : -1) * CFG.MOVE_SPEED * 0.8;
+                                f.grounded = false;
+                                f.state = 'jump';
+                            } else if (!f.grounded && f.canAct && Math.random() < 0.1) {
+                                f.startAttack('kick');
+                            }
+                            break;
+
+                        case 'crouch':
+                            if (f.canAct && f.grounded) {
+                                f.crouching = true;
+                                f.state = 'crouch';
+                            }
+                            break;
+
+                        case 'idle':
+                        default:
+                            if (f.canAct && f.grounded) f.state = 'idle';
+                            break;
+                    }
+                }
+            }
+
+            // =============================================================
+            // 9. RENDERER
+            // =============================================================
+            const Renderer = {
+                ctx: null,
+                canvas: null,
+
+                init(canvas) {
+                    this.canvas = canvas;
+                    this.ctx = canvas.getContext('2d');
+                    canvas.width = CFG.CANVAS_W;
+                    canvas.height = CFG.CANVAS_H;
+                },
+
+                clear() {
+                    this.ctx.clearRect(0, 0, CFG.CANVAS_W, CFG.CANVAS_H);
+                },
+
+                // ---------- BACKGROUND ----------
+                drawBackground() {
+                    const ctx = this.ctx;
+
+                    // Céu gradiente
+                    const skyGrad = ctx.createLinearGradient(0, 0, 0, CFG.CANVAS_H);
+                    skyGrad.addColorStop(0, '#0a0622');
+                    skyGrad.addColorStop(0.5, '#1a0a3a');
+                    skyGrad.addColorStop(1, '#2d1055');
+                    ctx.fillStyle = skyGrad;
+                    ctx.fillRect(0, 0, CFG.CANVAS_W, CFG.CANVAS_H);
+
+                    // Estrelas de fundo
+                    ctx.fillStyle = '#fff';
+                    const seed = 42;
+                    for (let i = 0; i < 60; i++) {
+                        const sx = (seed * (i + 1) * 7) % CFG.CANVAS_W;
+                        const sy = (seed * (i + 1) * 13) % (CFG.GROUND_Y - 50);
+                        const ss = ((i % 3) + 1) * 0.5;
+                        ctx.globalAlpha = 0.3 + (i % 5) * 0.14;
+                        ctx.fillRect(sx, sy, ss, ss);
+                    }
+                    ctx.globalAlpha = 1;
+
+                    // Cidade ao fundo (silhueta)
+                    ctx.fillStyle = '#0d0826';
+                    for (let i = 0; i < 18; i++) {
+                        const bx = i * 58 - 10;
+                        const bh = 60 + ((i * 37) % 100);
+                        const bw = 30 + ((i * 23) % 30);
+                        ctx.fillRect(bx, CFG.GROUND_Y - bh - 30, bw, bh + 30);
+                        // Janelas
+                        ctx.fillStyle = '#ffcc0033';
+                        for (let wy = CFG.GROUND_Y - bh - 20; wy < CFG.GROUND_Y - 35; wy += 14) {
+                            for (let wx = bx + 5; wx < bx + bw - 5; wx += 10) {
+                                if ((wx * wy) % 7 < 3) ctx.fillRect(wx, wy, 4, 6);
+                            }
+                        }
+                        ctx.fillStyle = '#0d0826';
+                    }
+
+                    // Chão
+                    const groundGrad = ctx.createLinearGradient(0, CFG.GROUND_Y, 0, CFG.CANVAS_H);
+                    groundGrad.addColorStop(0, '#333');
+                    groundGrad.addColorStop(0.1, '#222');
+                    groundGrad.addColorStop(1, '#111');
+                    ctx.fillStyle = groundGrad;
+                    ctx.fillRect(0, CFG.GROUND_Y, CFG.CANVAS_W, CFG.CANVAS_H - CFG.GROUND_Y);
+
+                    // Linha do chão
+                    ctx.strokeStyle = '#555';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(0, CFG.GROUND_Y);
+                    ctx.lineTo(CFG.CANVAS_W, CFG.GROUND_Y);
+                    ctx.stroke();
+
+                    // Marcações da arena (estilo KOF)
+                    ctx.strokeStyle = '#ff440044';
+                    ctx.lineWidth = 1;
+                    for (let x = CFG.ARENA_LEFT; x <= CFG.ARENA_RIGHT; x += 60) {
+                        ctx.beginPath();
+                        ctx.moveTo(x, CFG.GROUND_Y);
+                        ctx.lineTo(x, CFG.GROUND_Y + 6);
+                        ctx.stroke();
+                    }
+                },
+
+                // ---------- FIGHTER ----------
+                drawFighter(fighter) {
+                    const ctx = this.ctx;
+                    const f = fighter;
+                    const x = f.pos.x;
+                    const y = f.pos.y;
+                    const dir = f.facing;
+
+                    // Invencibilidade: piscar
+                    if (f.invincibleTimer > 0 && f.invincibleTimer % 4 < 2) {
+                        ctx.globalAlpha = 0.4;
+                    }
+
+                    // Sombra no chão
+                    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+                    ctx.beginPath();
+                    ctx.ellipse(x, CFG.GROUND_Y + 2, 28, 6, 0, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    const bob = f.state === 'idle' || f.state === 'walk' ? f.idleBob : 0;
+                    const crouchOffset = f.crouching ? 30 : 0;
+
+                    // --- CORPO ---
+                    ctx.save();
+                    ctx.translate(x, y + bob);
+
+                    // Hit stun: tremer
+                    if (f.state === 'hitstun') {
+                        ctx.translate((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 2);
+                    }
+
+                    // KO: inclinar
+                    if (f.state === 'ko') {
+                        ctx.rotate(dir * 0.4);
+                        ctx.translate(0, 10);
+                    }
+
+                    const bodyH = f.bodyH - crouchOffset;
+                    const headY = -bodyH - 18;
+                    const torsoY = -bodyH + 10;
+                    const legY = -35;
+
+                    // ---- PERNAS ----
+                    const walkCycle = f.state === 'walk' ? Math.sin(f.animTimer * 0.4) * 12 : 0;
+
+                    // Perna traseira
+                    ctx.fillStyle = f.colorSecondary;
+                    ctx.fillRect(-10 * dir - 6, legY + crouchOffset, 14, 35 - crouchOffset * 0.3);
+                    // Sapato traseiro
+                    ctx.fillStyle = '#222';
+                    ctx.fillRect(
+                        -10 * dir - 6 - 2 * dir,
+                        legY + 35 - crouchOffset * 0.3 + crouchOffset,
+                        16,
+                        6,
+                    );
+
+                    // Perna frontal
+                    ctx.fillStyle = f.colorSecondary;
+                    const legFX = walkCycle * dir * 0.5;
+                    ctx.fillRect(
+                        4 * dir - 5 + legFX,
+                        legY + crouchOffset,
+                        14,
+                        35 - crouchOffset * 0.3,
+                    );
+                    // Sapato frontal
+                    ctx.fillStyle = '#111';
+                    ctx.fillRect(
+                        4 * dir - 5 + legFX - 2 * dir,
+                        legY + 35 - crouchOffset * 0.3 + crouchOffset,
+                        16,
+                        6,
+                    );
+
+                    // ---- TRONCO ----
+                    ctx.fillStyle = f.colorPrimary;
+                    const torsoH = bodyH - 50 + crouchOffset * 0.3;
+                    ctx.fillRect(-14, torsoY + crouchOffset * 0.5, 28, torsoH > 10 ? torsoH : 10);
+
+                    // Cinto
+                    ctx.fillStyle = f.colorBelt;
+                    ctx.fillRect(-15, legY + crouchOffset - 2, 30, 5);
+
+                    // ---- BRAÇOS ----
+                    const armY = torsoY + 8 + crouchOffset * 0.5;
+
+                    if (f.state === 'attacking' && f.currentAttack) {
+                        const atkProgress =
+                            f.attackFrame /
+                            (f.currentAttack.startup +
+                                f.currentAttack.active +
+                                f.currentAttack.recovery);
+                        const atkPhase = f.attackActive
+                            ? 'active'
+                            : f.attackFrame <= f.currentAttack.startup
+                              ? 'startup'
+                              : 'recovery';
+
+                        // Braço atacante
+                        ctx.fillStyle = f.colorSkin;
+                        if (f.currentAttack.type === 'special') {
+                            // Especial: ambos os braços esticados
+                            const ext =
+                                atkPhase === 'active' ? 55 : atkPhase === 'startup' ? 20 : 10;
+                            ctx.fillRect(dir * 14, armY, dir * ext, 12);
+                            ctx.fillRect(dir * 14, armY + 6, dir * ext, 10);
+                            // Energia especial
+                            if (atkPhase === 'active') {
+                                ctx.fillStyle = '#ffaa00';
+                                ctx.globalAlpha = 0.6 + Math.random() * 0.4;
+                                ctx.beginPath();
+                                ctx.arc(
+                                    dir * (14 + ext),
+                                    armY + 8,
+                                    15 + Math.random() * 8,
+                                    0,
+                                    Math.PI * 2,
+                                );
+                                ctx.fill();
+                                ctx.globalAlpha = 1;
+                                ctx.fillStyle = f.colorSkin;
+                            }
+                        } else if (
+                            f.currentAttack.name.includes('Chute') ||
+                            f.currentAttack.name.includes('Rasteira')
+                        ) {
+                            // Chute: perna esticada
+                            const ext =
+                                atkPhase === 'active' ? 50 : atkPhase === 'startup' ? 15 : 5;
+                            ctx.fillStyle = f.colorSecondary;
+                            ctx.fillRect(dir * 8, legY + crouchOffset + 5, dir * ext, 14);
+                            ctx.fillStyle = '#222';
+                            ctx.fillRect(dir * (8 + ext), legY + crouchOffset + 3, dir * 8, 16);
+                            // Braço normal
+                            ctx.fillStyle = f.colorSkin;
+                            ctx.fillRect(dir * 14, armY, dir * 12, 10);
+                        } else {
+                            // Soco
+                            const ext =
+                                atkPhase === 'active' ? 45 : atkPhase === 'startup' ? 10 : 5;
+                            ctx.fillRect(dir * 14, armY, dir * ext, 11);
+                            // Punho
+                            ctx.fillStyle = '#ddd';
+                            ctx.fillRect(dir * (14 + ext) - 5, armY - 2, 12, 14);
+                        }
+
+                        // Braço de trás (recuado)
+                        ctx.fillStyle = f.colorSkin;
+                        ctx.fillRect(-dir * 14, armY + 4, -dir * 10, 9);
+                    } else {
+                        // Braços parados / andando
+                        const armSwing = f.state === 'walk' ? Math.sin(f.animTimer * 0.4) * 8 : 0;
+
+                        // Braço de trás
+                        ctx.fillStyle = f.colorSkin;
+                        ctx.save();
+                        ctx.translate(-dir * 14, armY + 5);
+                        ctx.rotate((-0.3 - armSwing * 0.02) * dir);
+                        ctx.fillRect(0, 0, -dir * 18, 9);
+                        ctx.restore();
+
+                        // Braço da frente
+                        ctx.fillStyle = f.colorSkin;
+                        ctx.save();
+                        ctx.translate(dir * 14, armY + 3);
+                        ctx.rotate((0.2 + armSwing * 0.02) * dir);
+                        ctx.fillRect(0, 0, dir * 16, 10);
+                        ctx.restore();
+                    }
+
+                    // ---- CABEÇA ----
+                    ctx.fillStyle = f.colorSkin;
+                    const headR = 16;
+                    ctx.beginPath();
+                    ctx.arc(0, headY + crouchOffset * 0.4, headR, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Cabelo
+                    ctx.fillStyle = f.colorHair;
+                    ctx.beginPath();
+                    ctx.arc(0, headY - 4 + crouchOffset * 0.4, headR + 1, Math.PI, Math.PI * 2);
+                    ctx.fill();
+
+                    // Cabelo estilo (topete pro lado)
+                    ctx.beginPath();
+                    ctx.moveTo(dir * -8, headY - 12 + crouchOffset * 0.4);
+                    ctx.lineTo(dir * -20, headY - 20 + crouchOffset * 0.4);
+                    ctx.lineTo(dir * -5, headY - 8 + crouchOffset * 0.4);
+                    ctx.fill();
+
+                    // Olhos
+                    ctx.fillStyle = '#fff';
+                    ctx.fillRect(dir * 4 - 3, headY - 3 + crouchOffset * 0.4, 6, 5);
+                    ctx.fillRect(dir * -6 - 1, headY - 3 + crouchOffset * 0.4, 5, 5);
+                    // Pupilas
+                    ctx.fillStyle = '#111';
+                    ctx.fillRect(dir * 4 - 1 + dir * 2, headY - 2 + crouchOffset * 0.4, 3, 3);
+                    ctx.fillRect(dir * -6 + 1 + dir * 2, headY - 2 + crouchOffset * 0.4, 3, 3);
+
+                    // Boca
+                    if (f.state === 'hitstun' || f.state === 'ko') {
+                        ctx.strokeStyle = '#000';
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.arc(dir * 2, headY + 8 + crouchOffset * 0.4, 4, 0, Math.PI);
+                        ctx.stroke();
+                    }
+
+                    ctx.restore();
+                    ctx.globalAlpha = 1;
+
+                    // ---- PROJÉTEIS ----
+                    for (const p of f.projectiles) {
+                        ctx.save();
+                        ctx.fillStyle = f.playerIndex === 0 ? '#44aaff' : '#ff4444';
+                        ctx.shadowColor = f.playerIndex === 0 ? '#44aaff' : '#ff4444';
+                        ctx.shadowBlur = 15;
+                        ctx.beginPath();
+                        ctx.ellipse(p.x, p.y, p.w / 2, p.h / 2, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                        // Centro brilhante
+                        ctx.fillStyle = '#fff';
+                        ctx.beginPath();
+                        ctx.ellipse(p.x, p.y, p.w / 4, p.h / 4, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.restore();
+                    }
+                },
+
+                // ---------- DEBUG HITBOX/HURTBOX ----------
+                drawDebugBoxes(fighter) {
+                    if (!Game.debugMode) return;
+                    const ctx = this.ctx;
+
+                    // Hurtbox (verde)
+                    const hurtbox = CollisionSystem.getHurtbox(fighter);
+                    ctx.strokeStyle = '#00ff00';
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(hurtbox.x, hurtbox.y, hurtbox.w, hurtbox.h);
+
+                    // Hitbox (vermelho)
+                    const hitbox = CollisionSystem.getActiveHitbox(fighter);
+                    if (hitbox) {
+                        ctx.strokeStyle = '#ff0000';
+                        ctx.lineWidth = 2;
+                        ctx.strokeRect(hitbox.x, hitbox.y, hitbox.w, hitbox.h);
+                    }
+                },
+
+                // ---------- HUD ----------
+                drawHUD(p1, p2, timer, roundState) {
+                    const ctx = this.ctx;
+                    const barW = 350;
+                    const barH = 28;
+                    const barY = 30;
+                    const barGap = 20;
+
+                    // Fundo das barras
+                    ctx.fillStyle = '#111';
+                    ctx.fillRect(barGap, barY, barW, barH);
+                    ctx.fillRect(CFG.CANVAS_W - barGap - barW, barY, barW, barH);
+
+                    // Barra P1 (esquerda, enche da direita pra esquerda)
+                    const p1ratio = p1.hp / p1.maxHp;
+                    const p1w = barW * p1ratio;
+                    const p1grad = ctx.createLinearGradient(barGap, 0, barGap + barW, 0);
+                    p1grad.addColorStop(0, '#00aa44');
+                    p1grad.addColorStop(0.5, '#22cc55');
+                    p1grad.addColorStop(1, '#88ff44');
+                    if (p1ratio < 0.3) {
+                        ctx.fillStyle = '#ff2222';
+                    } else if (p1ratio < 0.5) {
+                        ctx.fillStyle = '#ffaa00';
+                    } else {
+                        ctx.fillStyle = p1grad;
+                    }
+                    ctx.fillRect(barGap, barY, p1w, barH);
+
+                    // Barra P2 (direita, enche da esquerda pra direita)
+                    const p2ratio = p2.hp / p2.maxHp;
+                    const p2w = barW * p2ratio;
+                    const p2startX = CFG.CANVAS_W - barGap - p2w;
+                    const p2grad = ctx.createLinearGradient(
+                        CFG.CANVAS_W - barGap - barW,
+                        0,
+                        CFG.CANVAS_W - barGap,
+                        0,
+                    );
+                    p2grad.addColorStop(0, '#88ff44');
+                    p2grad.addColorStop(0.5, '#22cc55');
+                    p2grad.addColorStop(1, '#00aa44');
+                    if (p2ratio < 0.3) {
+                        ctx.fillStyle = '#ff2222';
+                    } else if (p2ratio < 0.5) {
+                        ctx.fillStyle = '#ffaa00';
+                    } else {
+                        ctx.fillStyle = p2grad;
+                    }
+                    ctx.fillRect(p2startX, barY, p2w, barH);
+
+                    // Borda das barras
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(barGap, barY, barW, barH);
+                    ctx.strokeRect(CFG.CANVAS_W - barGap - barW, barY, barW, barH);
+
+                    // Brilho nas barras
+                    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+                    ctx.fillRect(barGap + 2, barY + 2, barW - 4, barH / 3);
+                    ctx.fillRect(CFG.CANVAS_W - barGap - barW + 2, barY + 2, barW - 4, barH / 3);
+
+                    // Nomes
+                    ctx.fillStyle = '#fff';
+                    ctx.font = 'bold 14px Arial';
+                    ctx.textAlign = 'left';
+                    ctx.fillText(p1.name, barGap + 5, barY - 6);
+                    ctx.textAlign = 'right';
+                    ctx.fillText(p2.name, CFG.CANVAS_W - barGap - 5, barY - 6);
+
+                    // Timer central
+                    ctx.textAlign = 'center';
+                    ctx.font = 'bold 38px Arial';
+                    ctx.fillStyle = timer <= 10 ? '#ff2222' : '#fff';
+                    ctx.strokeStyle = '#000';
+                    ctx.lineWidth = 4;
+                    ctx.strokeText(Math.ceil(timer).toString(), CFG.CANVAS_W / 2, barY + 30);
+                    ctx.fillText(Math.ceil(timer).toString(), CFG.CANVAS_W / 2, barY + 30);
+
+                    // Indicadores de round (bolinhas)
+                    for (let i = 0; i < CFG.MAX_ROUNDS; i++) {
+                        // P1
+                        ctx.beginPath();
+                        ctx.arc(barGap + 15 + i * 22, barY + barH + 14, 6, 0, Math.PI * 2);
+                        ctx.fillStyle = i < p1.wins ? '#ffcc00' : '#333';
+                        ctx.fill();
+                        ctx.strokeStyle = '#888';
+                        ctx.lineWidth = 1;
+                        ctx.stroke();
+                        // P2
+                        ctx.beginPath();
+                        ctx.arc(
+                            CFG.CANVAS_W - barGap - 15 - i * 22,
+                            barY + barH + 14,
+                            6,
+                            0,
+                            Math.PI * 2,
+                        );
+                        ctx.fillStyle = i < p2.wins ? '#ffcc00' : '#333';
+                        ctx.fill();
+                        ctx.stroke();
+                    }
+
+                    // Combo counter
+                    if (p1.comboCount >= 2) {
+                        ctx.save();
+                        ctx.textAlign = 'left';
+                        ctx.font = 'bold 28px Arial';
+                        ctx.fillStyle = '#ffcc00';
+                        ctx.strokeStyle = '#000';
+                        ctx.lineWidth = 3;
+                        const comboText = p1.comboCount + ' HITS!';
+                        ctx.strokeText(comboText, 30, CFG.GROUND_Y - 20);
+                        ctx.fillText(comboText, 30, CFG.GROUND_Y - 20);
+                        ctx.restore();
+                    }
+                    if (p2.comboCount >= 2) {
+                        ctx.save();
+                        ctx.textAlign = 'right';
+                        ctx.font = 'bold 28px Arial';
+                        ctx.fillStyle = '#ffcc00';
+                        ctx.strokeStyle = '#000';
+                        ctx.lineWidth = 3;
+                        const comboText = p2.comboCount + ' HITS!';
+                        ctx.strokeText(comboText, CFG.CANVAS_W - 30, CFG.GROUND_Y - 20);
+                        ctx.fillText(comboText, CFG.CANVAS_W - 30, CFG.GROUND_Y - 20);
+                        ctx.restore();
+                    }
+                },
+
+                // ---------- TELA DE ANÚNCIOS ----------
+                drawAnnouncement(text, subText, alpha) {
+                    const ctx = this.ctx;
+                    ctx.save();
+                    ctx.globalAlpha = alpha;
+
+                    // Fundo semi-transparente
+                    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                    ctx.fillRect(0, CFG.CANVAS_H / 2 - 60, CFG.CANVAS_W, 120);
+
+                    // Texto principal
+                    ctx.textAlign = 'center';
+                    ctx.font = 'bold 64px Arial';
+                    ctx.fillStyle = '#ff4400';
+                    ctx.strokeStyle = '#000';
+                    ctx.lineWidth = 5;
+                    ctx.strokeText(text, CFG.CANVAS_W / 2, CFG.CANVAS_H / 2 + 10);
+                    ctx.fillText(text, CFG.CANVAS_W / 2, CFG.CANVAS_H / 2 + 10);
+
+                    // Sub-texto
+                    if (subText) {
+                        ctx.font = 'bold 24px Arial';
+                        ctx.fillStyle = '#fff';
+                        ctx.strokeStyle = '#000';
+                        ctx.lineWidth = 3;
+                        ctx.strokeText(subText, CFG.CANVAS_W / 2, CFG.CANVAS_H / 2 + 42);
+                        ctx.fillText(subText, CFG.CANVAS_W / 2, CFG.CANVAS_H / 2 + 42);
+                    }
+
+                    ctx.restore();
+                },
+
+                // ---------- TELA DE VITÓRIA ----------
+                drawVictoryScreen(winnerName) {
+                    const ctx = this.ctx;
+                    ctx.save();
+
+                    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+                    ctx.fillRect(0, 0, CFG.CANVAS_W, CFG.CANVAS_H);
+
+                    ctx.textAlign = 'center';
+                    ctx.font = 'bold 56px Arial';
+                    ctx.fillStyle = '#ffcc00';
+                    ctx.strokeStyle = '#000';
+                    ctx.lineWidth = 5;
+                    const txt = winnerName + ' VENCEU!';
+                    ctx.strokeText(txt, CFG.CANVAS_W / 2, CFG.CANVAS_H / 2 - 10);
+                    ctx.fillText(txt, CFG.CANVAS_W / 2, CFG.CANVAS_H / 2 - 10);
+
+                    ctx.font = 'bold 22px Arial';
+                    ctx.fillStyle = '#aaa';
+                    ctx.fillText(
+                        'Pressione ENTER para jogar novamente',
+                        CFG.CANVAS_W / 2,
+                        CFG.CANVAS_H / 2 + 40,
+                    );
+
+                    ctx.restore();
+                },
+            };
+
+            // =============================================================
+            // 10. GAME STATE MACHINE
+            // =============================================================
+            const Game = {
+                /** Estados: menu, roundIntro, fight, roundEnd, matchEnd */
+                state: 'menu',
+                mode: 'pvp', // pvp ou pvcpu
+
+                player1: null,
+                player2: null,
+                ai: null,
+
+                round: 1,
+                timer: CFG.ROUND_TIME,
+                lastTime: 0,
+                deltaAccum: 0,
+
+                // Round intro/end
+                announcementTimer: 0,
+                announcementText: '',
+                announcementSub: '',
+                roundWinner: null,
+
+                // Screen shake
+                screenShake: 0,
+
+                // Debug
+                debugMode: false,
+
+                // Pausa
+                paused: false,
+
+                init(mode) {
+                    this.mode = mode;
+
+                    // Criar lutadores
+                    this.player1 = new Fighter({
+                        name: 'KYO',
+                        playerIndex: 0,
+                        isAI: false,
+                        startX: 280,
+                        facing: 1,
+                        colorPrimary: CFG.P1_PRIMARY,
+                        colorSecondary: CFG.P1_SECONDARY,
+                        colorSkin: CFG.P1_SKIN,
+                        colorHair: '#222',
+                        colorBelt: '#ddd',
+                    });
+
+                    this.player2 = new Fighter({
+                        name: 'IORI',
+                        playerIndex: 1,
+                        isAI: mode === 'pvcpu',
+                        startX: 680,
+                        facing: -1,
+                        colorPrimary: CFG.P2_PRIMARY,
+                        colorSecondary: CFG.P2_SECONDARY,
+                        colorSkin: CFG.P2_SKIN,
+                        colorHair: '#660022',
+                        colorBelt: '#440066',
+                    });
+
+                    if (mode === 'pvcpu') {
+                        this.ai = new AIController(this.player2, this.player1);
+                    } else {
+                        this.ai = null;
+                    }
+
+                    this.round = 1;
+                    this.player1.wins = 0;
+                    this.player2.wins = 0;
+                    this.startRoundIntro();
+                },
+
+                startRoundIntro() {
+                    this.state = 'roundIntro';
+                    this.player1.reset(280);
+                    this.player2.reset(680);
+                    this.timer = CFG.ROUND_TIME;
+                    this.announcementTimer = 150; // ~2.5s
+                    this.announcementText = 'ROUND ' + this.round;
+                    this.announcementSub = '';
+                    EffectsManager.clear();
+                },
+
+                startFight() {
+                    this.state = 'fight';
+                    this.announcementTimer = 60;
+                    this.announcementText = 'FIGHT!';
+                    this.announcementSub = '';
+                },
+
+                endRound(winner) {
+                    this.state = 'roundEnd';
+                    this.roundWinner = winner;
+                    if (winner) {
+                        winner.wins++;
+                        this.announcementText = winner.name + ' WINS';
+                    } else {
+                        this.announcementText = 'DRAW';
+                    }
+                    this.announcementSub = '';
+                    this.announcementTimer = 150;
+
+                    // KO do perdedor
+                    const loser = winner === this.player1 ? this.player2 : this.player1;
+                    if (loser && loser.hp <= 0) {
+                        loser.state = 'ko';
+                        EffectsManager.spawnKOEffect(loser.pos.x, loser.pos.y - loser.bodyH / 2);
+                    }
+                },
+
+                checkMatchEnd() {
+                    const winsNeeded = Math.ceil(CFG.MAX_ROUNDS / 2);
+                    if (this.player1.wins >= winsNeeded || this.player2.wins >= winsNeeded) {
+                        this.state = 'matchEnd';
+                        this.announcementTimer = 999999;
+                        return true;
+                    }
+                    return false;
+                },
+
+                getMatchWinner() {
+                    const winsNeeded = Math.ceil(CFG.MAX_ROUNDS / 2);
+                    if (this.player1.wins >= winsNeeded) return this.player1;
+                    if (this.player2.wins >= winsNeeded) return this.player2;
+                    return null;
+                },
+
+                /** Leitura de input do P1 */
+                handleP1Input() {
+                    const f = this.player1;
+                    if (!f.canAct) {
+                        f.vel.x = 0;
+                        return;
+                    }
+
+                    f.vel.x = 0;
+                    f.crouching = false;
+
+                    // Movimento
+                    if (InputManager.isDown('KeyA')) {
+                        f.vel.x = -CFG.MOVE_SPEED;
+                        if (f.grounded) f.state = 'walk';
+                    }
+                    if (InputManager.isDown('KeyD')) {
+                        f.vel.x = CFG.MOVE_SPEED;
+                        if (f.grounded) f.state = 'walk';
+                    }
+                    // Pulo
+                    if (InputManager.isJustPressed('KeyW') && f.grounded) {
+                        f.vel.y = CFG.JUMP_FORCE;
+                        f.grounded = false;
+                        f.state = 'jump';
+                    }
+                    // Agachar
+                    if (InputManager.isDown('KeyS') && f.grounded) {
+                        f.crouching = true;
+                        f.state = 'crouch';
+                        f.vel.x = 0;
+                    }
+                    // Idle
+                    if (f.vel.x === 0 && f.grounded && !f.crouching) {
+                        f.state = 'idle';
+                    }
+
+                    // Ataques
+                    if (InputManager.isJustPressed('KeyJ')) f.startAttack('punch');
+                    if (InputManager.isJustPressed('KeyK')) f.startAttack('kick');
+                    if (InputManager.isJustPressed('KeyL')) f.startAttack('special');
+                },
+
+                /** Leitura de input do P2 */
+                handleP2Input() {
+                    const f = this.player2;
+                    if (f.isAI) return; // AI controla
+                    if (!f.canAct) {
+                        f.vel.x = 0;
+                        return;
+                    }
+
+                    f.vel.x = 0;
+                    f.crouching = false;
+
+                    if (InputManager.isDown('ArrowLeft')) {
+                        f.vel.x = -CFG.MOVE_SPEED;
+                        if (f.grounded) f.state = 'walk';
+                    }
+                    if (InputManager.isDown('ArrowRight')) {
+                        f.vel.x = CFG.MOVE_SPEED;
+                        if (f.grounded) f.state = 'walk';
+                    }
+                    if (InputManager.isJustPressed('ArrowUp') && f.grounded) {
+                        f.vel.y = CFG.JUMP_FORCE;
+                        f.grounded = false;
+                        f.state = 'jump';
+                    }
+                    if (InputManager.isDown('ArrowDown') && f.grounded) {
+                        f.crouching = true;
+                        f.state = 'crouch';
+                        f.vel.x = 0;
+                    }
+                    if (f.vel.x === 0 && f.grounded && !f.crouching) {
+                        f.state = 'idle';
+                    }
+
+                    if (InputManager.isJustPressed('Numpad1')) f.startAttack('punch');
+                    if (InputManager.isJustPressed('Numpad2')) f.startAttack('kick');
+                    if (InputManager.isJustPressed('Numpad3')) f.startAttack('special');
+                },
+
+                /** Update facing com base na posição do oponente */
+                updateFacing() {
+                    if (this.player1.state !== 'hitstun' && this.player1.state !== 'ko') {
+                        this.player1.facing = this.player1.pos.x < this.player2.pos.x ? 1 : -1;
+                    }
+                    if (this.player2.state !== 'hitstun' && this.player2.state !== 'ko') {
+                        this.player2.facing = this.player2.pos.x < this.player1.pos.x ? 1 : -1;
+                    }
+                },
+
+                /** Checa colisões de ataque */
+                checkCombat() {
+                    const p1 = this.player1;
+                    const p2 = this.player2;
+
+                    // P1 atacando P2
+                    if (p1.attackActive && CollisionSystem.checkHit(p1, p2)) {
+                        CombatSystem.applyHit(p1, p2, p1.currentAttack);
+                    }
+
+                    // P2 atacando P1
+                    if (p2.attackActive && CollisionSystem.checkHit(p2, p1)) {
+                        CombatSystem.applyHit(p2, p1, p2.currentAttack);
+                    }
+
+                    // Projéteis P1
+                    for (let i = p1.projectiles.length - 1; i >= 0; i--) {
+                        const proj = p1.projectiles[i];
+                        const projRect = new Rect(
+                            proj.x - proj.w / 2,
+                            proj.y - proj.h / 2,
+                            proj.w,
+                            proj.h,
+                        );
+                        const hurtbox = CollisionSystem.getHurtbox(p2);
+                        if (Rect.intersects(projRect, hurtbox) && p2.invincibleTimer <= 0) {
+                            p2.hp = Math.max(0, p2.hp - proj.damage);
+                            p2.hitStunTimer = 18;
+                            p2.state = 'hitstun';
+                            p2.vel.x = (proj.vx > 0 ? 1 : -1) * 6;
+                            p2.vel.y = -3;
+                            p2.invincibleTimer = CFG.INVINCIBILITY_FRAMES;
+                            EffectsManager.spawnHitSpark(proj.x, proj.y, 'heavy');
+                            Game.screenShake = 6;
+                            p1.projectiles.splice(i, 1);
+                        }
+                    }
+
+                    // Projéteis P2
+                    for (let i = p2.projectiles.length - 1; i >= 0; i--) {
+                        const proj = p2.projectiles[i];
+                        const projRect = new Rect(
+                            proj.x - proj.w / 2,
+                            proj.y - proj.h / 2,
+                            proj.w,
+                            proj.h,
+                        );
+                        const hurtbox = CollisionSystem.getHurtbox(p1);
+                        if (Rect.intersects(projRect, hurtbox) && p1.invincibleTimer <= 0) {
+                            p1.hp = Math.max(0, p1.hp - proj.damage);
+                            p1.hitStunTimer = 18;
+                            p1.state = 'hitstun';
+                            p1.vel.x = (proj.vx > 0 ? 1 : -1) * 6;
+                            p1.vel.y = -3;
+                            p1.invincibleTimer = CFG.INVINCIBILITY_FRAMES;
+                            EffectsManager.spawnHitSpark(proj.x, proj.y, 'heavy');
+                            Game.screenShake = 6;
+                            p2.projectiles.splice(i, 1);
+                        }
+                    }
+
+                    // Projéteis colidindo entre si
+                    for (let i = p1.projectiles.length - 1; i >= 0; i--) {
+                        for (let j = p2.projectiles.length - 1; j >= 0; j--) {
+                            const pa = p1.projectiles[i];
+                            const pb = p2.projectiles[j];
+                            if (!pa || !pb) continue;
+                            const ra = new Rect(pa.x - pa.w / 2, pa.y - pa.h / 2, pa.w, pa.h);
+                            const rb = new Rect(pb.x - pb.w / 2, pb.y - pb.h / 2, pb.w, pb.h);
+                            if (Rect.intersects(ra, rb)) {
+                                EffectsManager.spawnHitSpark(
+                                    (pa.x + pb.x) / 2,
+                                    (pa.y + pb.y) / 2,
+                                    'special',
+                                );
+                                p1.projectiles.splice(i, 1);
+                                p2.projectiles.splice(j, 1);
+                                break;
+                            }
+                        }
+                    }
+
+                    // Checar KO
+                    if (p1.hp <= 0 || p2.hp <= 0) {
+                        if (p1.hp <= 0 && p2.hp <= 0) {
+                            this.endRound(null); // draw
+                        } else if (p1.hp <= 0) {
+                            this.endRound(p2);
+                        } else {
+                            this.endRound(p1);
+                        }
+                    }
+                },
+
+                /** Tick principal de gameplay */
+                updateFight(dt) {
+                    // Timer
+                    this.timer -= dt;
+                    if (this.timer <= 0) {
+                        this.timer = 0;
+                        // Quem tem mais vida ganha
+                        if (this.player1.hp > this.player2.hp) this.endRound(this.player1);
+                        else if (this.player2.hp > this.player1.hp) this.endRound(this.player2);
+                        else this.endRound(null);
+                        return;
+                    }
+
+                    // Input
+                    this.handleP1Input();
+                    this.handleP2Input();
+                    if (this.ai) this.ai.update();
+
+                    // Facing
+                    this.updateFacing();
+
+                    // Atualizar ataques
+                    this.player1.updateAttack();
+                    this.player2.updateAttack();
+
+                    // Física
+                    Physics.applyGravity(this.player1);
+                    Physics.applyGravity(this.player2);
+                    Physics.integrate(this.player1);
+                    Physics.integrate(this.player2);
+                    Physics.resolveGround(this.player1);
+                    Physics.resolveGround(this.player2);
+                    Physics.resolveFighterPush(this.player1, this.player2);
+                    Physics.resolveArenaBounds(this.player1);
+                    Physics.resolveArenaBounds(this.player2);
+
+                    // Combate
+                    this.checkCombat();
+
+                    // Timers
+                    this.player1.updateTimers();
+                    this.player2.updateTimers();
+                    this.player1.updateProjectiles();
+                    this.player2.updateProjectiles();
+
+                    // Animações
+                    this.player1.updateAnimation();
+                    this.player2.updateAnimation();
+
+                    // Screen shake decay
+                    if (this.screenShake > 0) this.screenShake *= 0.85;
+                    if (this.screenShake < 0.5) this.screenShake = 0;
+                },
+
+                /** Tick do anúncio */
+                updateAnnouncement() {
+                    this.announcementTimer--;
+                    if (this.state === 'roundIntro' && this.announcementTimer <= 0) {
+                        this.startFight();
+                    }
+                    if (this.state === 'fight' && this.announcementTimer <= 0) {
+                        this.announcementText = '';
+                    }
+                    if (this.state === 'roundEnd' && this.announcementTimer <= 0) {
+                        if (!this.checkMatchEnd()) {
+                            this.round++;
+                            this.startRoundIntro();
+                        }
+                    }
+                },
+            };
+
+            // =============================================================
+            // 11. MAIN LOOP
+            // =============================================================
+            const canvas = document.getElementById('gameCanvas');
+            const menuOverlay = document.getElementById('menuOverlay');
+
+            Renderer.init(canvas);
+            InputManager.init();
+
+            // Botões do menu
+            document.getElementById('btnPvP').addEventListener('click', () => {
+                menuOverlay.classList.add('hidden');
+                Game.init('pvp');
+                Game.lastTime = performance.now();
+                requestAnimationFrame(gameLoop);
+            });
+            document.getElementById('btnPvAI').addEventListener('click', () => {
+                menuOverlay.classList.add('hidden');
+                Game.init('pvcpu');
+                Game.lastTime = performance.now();
+                requestAnimationFrame(gameLoop);
+            });
+
+            // Toggle debug com F1
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'F1') {
+                    e.preventDefault();
+                    Game.debugMode = !Game.debugMode;
+                }
+                if (e.code === 'Enter' && Game.state === 'matchEnd') {
+                    menuOverlay.classList.remove('hidden');
+                    Game.state = 'menu';
+                }
+                if (e.code === 'KeyP' && Game.state === 'fight') {
+                    Game.paused = !Game.paused;
+                }
+            });
+
+            function gameLoop(timestamp) {
+                requestAnimationFrame(gameLoop);
+
+                if (Game.state === 'menu') return;
+
+                const dt = (timestamp - Game.lastTime) / 1000;
+                Game.lastTime = timestamp;
+
+                // Cap delta pra evitar espirais de morte
+                const cappedDt = Math.min(dt, 0.05);
+
+                InputManager.update();
+
+                // ---- UPDATE ----
+                if (!Game.paused) {
+                    switch (Game.state) {
+                        case 'roundIntro':
+                            Game.updateAnnouncement();
+                            Game.player1.updateAnimation();
+                            Game.player2.updateAnimation();
+                            break;
+                        case 'fight':
+                            Game.updateAnnouncement();
+                            Game.updateFight(cappedDt);
+                            break;
+                        case 'roundEnd':
+                            Game.updateAnnouncement();
+                            // Desacelerar lutadores
+                            Game.player1.vel.x *= 0.9;
+                            Game.player2.vel.x *= 0.9;
+                            Physics.applyGravity(Game.player1);
+                            Physics.applyGravity(Game.player2);
+                            Physics.integrate(Game.player1);
+                            Physics.integrate(Game.player2);
+                            Physics.resolveGround(Game.player1);
+                            Physics.resolveGround(Game.player2);
+                            Game.player1.updateAnimation();
+                            Game.player2.updateAnimation();
+                            if (Game.screenShake > 0) Game.screenShake *= 0.85;
+                            break;
+                        case 'matchEnd':
+                            if (Game.screenShake > 0) Game.screenShake *= 0.85;
+                            break;
+                    }
+                    EffectsManager.update();
+                }
+
+                // ---- RENDER ----
+                const ctx = Renderer.ctx;
+                ctx.save();
+
+                // Screen shake
+                if (Game.screenShake > 0) {
+                    const sx = (Math.random() - 0.5) * Game.screenShake * 2;
+                    const sy = (Math.random() - 0.5) * Game.screenShake * 2;
+                    ctx.translate(sx, sy);
+                }
+
+                Renderer.clear();
+                Renderer.drawBackground();
+                Renderer.drawFighter(Game.player1);
+                Renderer.drawFighter(Game.player2);
+                Renderer.drawDebugBoxes(Game.player1);
+                Renderer.drawDebugBoxes(Game.player2);
+                EffectsManager.render(ctx);
+                Renderer.drawHUD(Game.player1, Game.player2, Game.timer, Game.state);
+
+                ctx.restore();
+
+                // Announcements
+                if (Game.announcementText) {
+                    const alpha =
+                        Game.state === 'fight'
+                            ? Math.min(1, Game.announcementTimer / 20)
+                            : Game.state === 'roundIntro'
+                              ? Game.announcementTimer > 20
+                                  ? 1
+                                  : Game.announcementTimer / 20
+                              : 1;
+                    Renderer.drawAnnouncement(Game.announcementText, Game.announcementSub, alpha);
+                }
+
+                // Victory screen
+                if (Game.state === 'matchEnd') {
+                    const winner = Game.getMatchWinner();
+                    if (winner) Renderer.drawVictoryScreen(winner.name);
+                }
+
+                // Pause overlay
+                if (Game.paused && Game.state === 'fight') {
+                    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                    ctx.fillRect(0, 0, CFG.CANVAS_W, CFG.CANVAS_H);
+                    ctx.textAlign = 'center';
+                    ctx.font = 'bold 48px Arial';
+                    ctx.fillStyle = '#fff';
+                    ctx.fillText('PAUSED', CFG.CANVAS_W / 2, CFG.CANVAS_H / 2);
+                    ctx.font = '18px Arial';
+                    ctx.fillStyle = '#aaa';
+                    ctx.fillText(
+                        'Pressione P para continuar',
+                        CFG.CANVAS_W / 2,
+                        CFG.CANVAS_H / 2 + 35,
+                    );
+                }
+
+                // Debug info
+                if (Game.debugMode) {
+                    ctx.fillStyle = '#0f0';
+                    ctx.font = '12px monospace';
+                    ctx.textAlign = 'left';
+                    ctx.fillText(
+                        `FPS: ${(1 / cappedDt).toFixed(0)}  State: ${Game.state}  Timer: ${Game.timer.toFixed(1)}`,
+                        10,
+                        CFG.CANVAS_H - 40,
+                    );
+                    ctx.fillText(
+                        `P1: hp=${Game.player1.hp} state=${Game.player1.state} combo=${Game.player1.comboCount}`,
+                        10,
+                        CFG.CANVAS_H - 26,
+                    );
+                    ctx.fillText(
+                        `P2: hp=${Game.player2.hp} state=${Game.player2.state} combo=${Game.player2.comboCount}`,
+                        10,
+                        CFG.CANVAS_H - 12,
+                    );
+                }
+            }
+        </script>
+    </body>
+</html>
